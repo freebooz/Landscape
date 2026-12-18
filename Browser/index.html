@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>竹林晨径 · Alpine Valley</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#060f0f;color:#fcf9ea;font:14px/1.5 "Microsoft YaHei",sans-serif;user-select:none;overflow:hidden}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;cursor:grab;touch-action:none}video:active{cursor:grabbing}video:focus{outline:none}
+#load{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:radial-gradient(ellipse at 48% 80%,#214944,#091c21 72%);letter-spacing:2px}#load[hidden]{display:none}
+h1{font:normal 40px/1.3 "SimSun",serif;letter-spacing:12px;margin:0 0 20px}#msg{color:#bdd4c8}
+nav,aside{position:fixed;display:flex;gap:16px;align-items:center;background:#0a191cc9;box-shadow:0 3px 20px #0002;border:1px solid #ffffff26;backdrop-filter:blur(12px);border-radius:12px;transition:opacity .35s}
+nav{left:50%;bottom:22px;transform:translateX(-50%);padding:11px 19px;white-space:nowrap;pointer-events:none}
+aside{right:18px;top:18px;padding:5px 7px 5px 15px;gap:4px;border-radius:30px}
+#status{font-size:12px;padding-right:10px;font-variant-numeric:tabular-nums}#status:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#7ee4a5;margin-right:7px}
+kbd{font:12px system-ui;padding:3px 6px;border-radius:4px;border:1px solid #fff5;margin-right:3px;color:white}
+button{color:inherit;display:grid;place-items:center;width:34px;height:34px;border:0;background:transparent;cursor:pointer;border-radius:50%}button:hover,button:focus-visible{background:#ffffff30}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+body.quiet nav,body.quiet aside:not(:hover):not(:focus-within),body.wait nav,body.wait aside{opacity:0}
+#sound[aria-pressed=true] .off,#sound[aria-pressed=false] .on{display:none}
+@media(max-width:610px){nav{gap:8px;font-size:11px;padding:8px}kbd{padding:1px 3px;margin-right:1px}}
+</style></head><body class="wait">
+<video muted autoplay playsinline tabindex="0" aria-label="竹林第三人称游戏，拖动鼠标转向"></video>
+<div id="load"><h1>竹林晨径</h1><div role="status" id="msg">正在连接本机游戏…</div></div>
+<nav><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 行走</span><span><kbd>空格</kbd> 跳跃</span><span>拖动鼠标转向</span><span><kbd>H</kbd> 帮助</span></nav>
+<aside><span id="status">实时画面</span>
+<button id="sound" title="开关声音" aria-label="开关声音" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3z"/><path class="off" d="m16 9 6 6m0-6-6 6"/><path class="on" d="M16 8q4 4 0 8m3-11q7 7 0 14"/></svg></button>
+<button id="full" title="切换全屏" aria-label="切换全屏"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button></aside>
+<script src="/client.js"></script></body></html>

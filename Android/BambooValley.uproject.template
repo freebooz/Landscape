@@ -1,0 +1,1 @@
+{"FileVersion":3,"EngineAssociation":"","Modules":[{"Name":"BambooValley","Type":"Runtime","LoadingPhase":"Default","PlatformAllowList":["Android"]}],"Plugins":[{"Name":"Monolith","Enabled":false},{"Name":"VibeUE","Enabled":false},{"Name":"PythonScriptPlugin","Enabled":false},{"Name":"EditorScriptingUtilities","Enabled":false}]}
