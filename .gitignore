@@ -1,0 +1,35 @@
+# Local Unreal content and source art are distributed separately.
+/Content/
+/TerrainSource/
+/Android/Wildlife/Source/
+/Android/Launch.png
+/Android/Icon.png
+
+# Unreal, Android, and browser build outputs
+/Binaries/
+/DerivedDataCache/
+/Intermediate/
+/Saved/
+/Dist/
+node_modules/
+__pycache__/
+*.py[cod]
+*.apk
+*.aab
+*.obb
+
+# Local tools, credentials, and signing material
+.vs/
+.idea/
+*.sln
+*.suo
+*.user
+.env
+.env.*
+local.properties
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+*.log
