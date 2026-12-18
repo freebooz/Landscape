@@ -51,6 +51,8 @@ float Reload[]={3.4f,1.65f,5.5f,DefaultHealCooldown,DefaultShieldCooldown};
 // Charge once on key press, including channeled spells. Item effects bypass this.
 constexpr float ManaCost[]={16,12,18,22,20};
 constexpr float MaxMana=100, ManaDelay=1.25f, ManaRate=6;
+constexpr int TideCost[]={12,0,8,0,0};
+constexpr int InitialTide=50, MaxTide=100, FireHitGain=10;
 // The index is shared with combat stats, loot and save-independent spawn rules.
 struct FSpecies {
  const TCHAR* Name;
@@ -75,7 +77,7 @@ struct FEnemy {
  V Home,Pos; float Burn=0,FireTick=0; TWeakObjectPtr<AActor> Flame,Shell;
  int Type=0;
  float Freeze=0; V Still; float Max=100,HP=100,Attack=2,Chill=0,Respawn=0,Windup=0,Flash=0,Rest=0;
- bool Alert=false,Grounded=false;
+ bool Alert=false,Grounded=false,Returning=false,Chasing=false;
  TWeakObjectPtr<AActor> Body,Warn;
  TWeakObjectPtr<UMaterialInstanceDynamic> Skin;
  float Phase=0,Frame=0,Blend=1,Recovery=0;
@@ -95,19 +97,30 @@ struct FState {
  TArray<FPopup> Pops;
  float HP=100,Armor=0,CD[5]={},Hurt=0,Time=0;
  float Mana=MaxMana,RegenWait=0,NeedMana=0,HealthTrail=100;
- bool PayMana(int K){
+ int Tide=InitialTide,JumpCount=0,JumpPresses=0;
+ float NeedTide=0,TideFlash=0;
+ void AddTide(int Amount){
+  const int Before=Tide;
+  Tide=FMath::Clamp(Tide+Amount,0,MaxTide);
+  if(Tide!=Before){TideFlash=.35f;NeedTide=0;}
+ }
+ bool PaySpell(int K){
+  if(Tide<TideCost[K]){NeedTide=.7f;return false;}
   if(Mana<ManaCost[K]){
    NeedMana=.65f;
    UE_LOG(LogTemp,Display,TEXT("Valley low MP %.1f spell %d"),Mana,K);
    return false;
   }
   Mana-=ManaCost[K];RegenWait=ManaDelay;NeedMana=0;
-  UE_LOG(LogTemp,Display,TEXT("Valley spend %d MP %.1f"),K,Mana);
+  AddTide(-TideCost[K]);
+  UE_LOG(LogTemp,Display,TEXT("Valley spend %d MP %.1f tide %d"),K,Mana,Tide);
   return true;
  }
  void UpdateVitals(float Dt){
   HealthTrail=FMath::Max(HP,HealthTrail-(Hurt>0?0.f:Dt*52));
   NeedMana=FMath::Max(0.f,NeedMana-Dt);
+  NeedTide=FMath::Max(0.f,NeedTide-Dt);
+  TideFlash=FMath::Max(0.f,TideFlash-Dt);
   if(HP<=0)return;
   const float Rest=FMath::Max(Dt-RegenWait,0.f);
   RegenWait=FMath::Max(0.f,RegenWait-Dt);
@@ -134,7 +147,6 @@ struct FState {
   return n<=Slots;
  }
  FVector2D Move=FVector2D::ZeroVector,Look=FVector2D::ZeroVector;
- bool Jumping=false,JumpPressed=false;
  float Pulse[6]={};
  int Bolts=0;
  float Stun=0;float Length=1,Left=0;
@@ -276,21 +288,31 @@ class FValley: public FDefaultGameModuleImpl {
  TSharedPtr<FState> S;
  TSharedPtr<SOverlay> Panel;
  TSharedPtr<SThumbControls> Controls;
- bool JumpDown=false;
+ TWeakObjectPtr<AActor> JumpRing;
+ TWeakObjectPtr<ACharacter> JumpCharacter;
+ float NextJump=0;
  void ReadControls(){
   if(S->HP<=0||S->Open)Controls->Clear();
   if(!S->Look.IsNearlyZero()){
    auto R=PC->GetControlRotation().GetNormalized();
-   R.Yaw+=S->Look.X*132.;
-   R.Pitch=FMath::Clamp(R.Pitch-S->Look.Y*100.,-72.,55.);
+   R.Yaw+=S->Look.X*158.;
+   R.Pitch=FMath::Clamp(R.Pitch-S->Look.Y*112.,-72.,55.);
    PC->SetControlRotation(R);S->Look=FVector2D::ZeroVector;
   }
   bool Allow=!S->Open&&S->HP>0&&S->Stun<=0&&S->Casting!=0;
   if(auto* Ch=::Cast<ACharacter>(P)){
-   // A tap may start and finish between two world ticks.
-   bool Want=Allow&&(S->JumpPressed||S->Jumping);
-   S->JumpPressed=false;
-   if(Want!=JumpDown){if(Want)Ch->Jump();else Ch->StopJumping();JumpDown=Want;}
+   if(Ch!=JumpCharacter.Get()){
+    JumpCharacter=Ch;Ch->JumpMaxCount=2;Ch->JumpMaxHoldTime=0;
+    Ch->GetCharacterMovement()->AirControl=.52f;
+    S->JumpCount=0;NextJump=0;
+   }
+   // Each press produces one jump request. Never re-trigger from a held finger.
+   if(!Allow)S->JumpPresses=0;
+   if(S->JumpPresses>0&&S->Time>=NextJump){
+    --S->JumpPresses;
+    Ch->StopJumping();
+    if(Ch->CanJump()){Ch->Jump();NextJump=S->Time+.105f;}
+   }
   }
   if(!Allow||S->Move.IsNearlyZero())return;
   const V F=FRotator(0,PC->GetControlRotation().Yaw,0).Vector();
@@ -303,7 +325,27 @@ class FValley: public FDefaultGameModuleImpl {
  V Spawn;
  float HealTime=0,Protect=0,Dead=0,Peace=0;
  TMap<FString,UObject*> Assets;
- FDelegateHandle Handle;
+ FDelegateHandle Handle,InputHandle;
+ void InputTick(UWorld* World,ELevelTick,float){
+  if(World==W&&S&&Controls&&IsValid(PC)&&IsValid(P)&&PC->GetPawn()==P)ReadControls();
+ }
+ void UpdateJump(){
+  auto* Ch=JumpCharacter.Get();if(!Ch||Ch!=P)return;
+  const int CountNow=Ch->JumpCurrentCount;
+  if(CountNow!=S->JumpCount){
+   UE_LOG(LogTemp,Display,TEXT("Valley jump %d height %.1f speed %.1f"),CountNow,Ch->GetActorLocation().Z,Ch->GetVelocity().Z);
+   if(CountNow==2){
+    Destroy(JumpRing);
+    JumpRing=Ring(Ch->GetActorLocation()-Up*89,Jade,1.8f,.34f);
+    Sound(0,.30f);
+   }
+   S->JumpCount=CountNow;
+  }
+  if(auto* A=JumpRing.Get()){
+   const float T=1-FMath::Clamp(A->GetLifeSpan()/.34f,0.f,1.f);
+   A->SetActorScale3D(V(1+T*.85f));A->SetActorRotation(FRotator(0,45*T,0));
+  }
+ }
  float Shake=0,LastCue=-1; int Count=0;
  TWeakObjectPtr<UCameraComponent> Camera;
  USoundWave* Cues[17]={};
@@ -547,9 +589,9 @@ class FValley: public FDefaultGameModuleImpl {
   UE_LOG(LogTemp,Display,TEXT("Valley packs %d ranged %d total %d"),Packs,RangedCount,Enemies.Num());
  }
  void AlertPack(FEnemy& Lead){
-  if(Lead.Alert)return;
+  if(Lead.Alert||Lead.Returning)return;
   Lead.Alert=true;
-  for(auto& Mate:Enemies)if(Mate.Pack==Lead.Pack&&Mate.HP>0&&Mate.Body.IsValid())Mate.Alert=true;
+  for(auto& Mate:Enemies)if(Mate.Pack==Lead.Pack&&!Mate.Returning&&Mate.HP>0&&Mate.Body.IsValid())Mate.Alert=true;
  }
  struct FLoot { V Pos;int Kind;float Age;TWeakObjectPtr<AActor> Body; };
  TArray<FLoot> Drops;
@@ -662,8 +704,10 @@ class FValley: public FDefaultGameModuleImpl {
  }
  void FinishCast(bool Aborted){
   // A knockdown before the first projectile returns the reservation.
-  if(Aborted&&(S->Casting==1||(S->Casting==0&&S->Bolts==0)))
+  if(Aborted&&(S->Casting==1||(S->Casting==0&&S->Bolts==0))){
    S->Mana=FMath::Min(MaxMana,S->Mana+ManaCost[S->Casting]);
+   S->AddTide(TideCost[S->Casting]);
+  }
   if(S->Casting==0){
    UE_LOG(LogTemp,Display,TEXT("Valley arc end bolts %d cancelled %d drift_cm %.3f move %.2f"),S->Bolts,Aborted,Drift,S->Move.Size());
    ReleaseChannel();
@@ -686,14 +730,14 @@ class FValley: public FDefaultGameModuleImpl {
   if(S->Open||S->Stun>0||Dead>0||!IsValid(P)||S->CD[K]>0)return;
   if(K<2&&S->Casting>=0)return;
   if(K==0)if(auto* Ch=::Cast<ACharacter>(P))if(!Ch->GetCharacterMovement()->IsMovingOnGround())return;
-  if(!S->PayMana(K))return;
+  if(!S->PaySpell(K))return;
   if(K>=2){if(S->Casting<0)Gesture(K,K==2?2.45f:1.65f);Cast(K);return;}
   if(K==0){
    if(auto* Ch=::Cast<ACharacter>(P)){
     Ch->StopJumping();
     Ch->GetCharacterMovement()->StopMovementImmediately();
    }
-   S->Jumping=S->JumpPressed=false;
+   S->JumpPresses=0;
    PC->SetIgnoreMoveInput(true);ChannelOwner=PC;P->ConsumeMovementInputVector();
    ArcOrigin=P->GetActorLocation();S->Bolts=0;Drift=0;
   }
@@ -1063,8 +1107,15 @@ class FValley: public FDefaultGameModuleImpl {
     Halo(B.To,Delta,B.Type?Fire:Violet,B.Type?3.83f:1.73f);Burst(B.To,B.Type);
     if(B.Type)Fx(B.Type,2,B.To,-Delta);
     if(B.Type==1){
-     for(auto& E:Enemies)if(E.Body.IsValid()&&V::Dist(E.Pos,B.To)<355)Damage(E,58*B.Bonus,1);
-    }else if(B.Target>=0)Damage(Enemies[B.Target],17*B.Bonus,B.Type);
+     bool Hit=false;
+     for(auto& E:Enemies)if(E.HP>0&&E.Body.IsValid()&&V::Dist(E.Pos,B.To)<355){
+      Damage(E,58*B.Bonus,1);Hit=true;
+     }
+     if(Hit&&S->HP>0){
+      S->AddTide(FireHitGain);
+      UE_LOG(LogTemp,Display,TEXT("Valley confirmed fire tide %d"),S->Tide);
+     }
+    }else if(B.Target>=0&&Enemies[B.Target].HP>0&&Enemies[B.Target].Body.IsValid())Damage(Enemies[B.Target],17*B.Bonus,B.Type);
    }
    Shots.RemoveAtSwap(i);
   }
@@ -1109,10 +1160,12 @@ class FValley: public FDefaultGameModuleImpl {
    if(W->GetTimeSeconds()<E.Respawn)return;
    UE_LOG(LogTemp,Display,TEXT("Valley respawn %d time %.3f"),int(&E-Enemies.GetData()),W->GetTimeSeconds());
    E.HP=E.Max;E.Pos=E.Home;E.Chill=0;E.Attack=2;
-   E.Respawn=0;E.RamCD=2;E.Flash=0;E.Freeze=0;E.Alert=false;E.Burn=0;E.FireTick=0;
+   E.Respawn=0;E.RamCD=2;E.Flash=0;E.Freeze=0;E.Returning=E.Chasing=E.Alert=false;E.Burn=0;E.FireTick=0;
   }
-  if(V::DistSquared2D(E.Home,Loc)>FMath::Square(4300.)){
-   if(E.Body.IsValid()){Destroy(E.Body);Destroy(E.Warn);Destroy(E.Focus);E.Ram=0;Destroy(E.Flame);Destroy(E.Shell);E.Pos=E.Home;E.Alert=false;E.Windup=0;}
+  // Keep pursuing and returning animals alive when their home leaves the streaming radius.
+  const double FromHome=V::DistSquared2D(E.Home,Loc);
+  if(FromHome>FMath::Square(4300.)&&!E.Alert&&(!E.Returning||V::DistSquared2D(Loc,E.Pos)>FMath::Square(4300.))){
+   if(E.Body.IsValid()){Destroy(E.Body);Destroy(E.Warn);Destroy(E.Focus);E.Ram=0;Destroy(E.Flame);Destroy(E.Shell);E.Pos=E.Home;E.Returning=E.Chasing=E.Alert=false;E.Windup=0;}
    return;
   }
   const int K=E.Type;const auto& T=Skill(K);bool Ranged=T.Speed>0;
@@ -1128,12 +1181,27 @@ class FValley: public FDefaultGameModuleImpl {
   }
   V Delta=Loc-E.Pos;double Dist=Delta.Size2D();
   bool Safe=V::Dist2D(Loc,Spawn)<245;
-  if(!Safe&&Dist<(Ranged?1660:1470)&&Dead<=0)AlertPack(E);
-  if(Dist>2750||V::Dist2D(Loc,E.Home)>2850||Dead>0){E.Alert=false;E.Windup=0;Destroy(E.Warn);Destroy(E.Focus);E.Ram=0;}
+  if(!Safe&&Dist<(Ranged?1850:1740)&&Dead<=0)AlertPack(E);
+  if(E.Alert&&(Dist>3500||FromHome>FMath::Square(5600.)||Dead>0)){
+   E.Alert=E.Chasing=false;E.Returning=true;E.Windup=0;Destroy(E.Warn);Destroy(E.Focus);E.Ram=0;
+   UE_LOG(LogTemp,Display,TEXT("Valley return %d range %.0f"),K,Dist);
+  }
   if(E.Freeze>0){E.Freeze-=Dt;E.Body->SetActorLocation(E.Still);return;}
   E.Chill-=Dt;E.Flash-=Dt;Status(E,Dt);if(E.HP<=0)return;
-  float Speed=K>=6?(K==6?352:K==7?321:K==8?296:220):K==2?178:K==3?157:K==4?419:Ranged?211:283;
-  float Range=T.Range;
+  static constexpr float ChaseSpeed[]={498,460,390,355,578,552,568,524,497,465};
+  const float Speed=ChaseSpeed[K];
+  const float AttackRange=T.Range+12.f;
+  // Leave room for melee separation without creating a gap between hit and chase.
+  const float StopRange=Ranged?T.Range*.58f:T.Range*.98f;
+  const float ResumeRange=Ranged?StopRange+55.f:AttackRange;
+  if(E.Alert&&!E.Chasing&&Dist>ResumeRange){
+   E.Chasing=true;
+   UE_LOG(LogTemp,Display,TEXT("Valley chase %d from %.0f stop %.0f"),K,Dist,StopRange);
+  }
+  if(E.Chasing&&Dist<=StopRange+2){
+   E.Chasing=false;
+   UE_LOG(LogTemp,Display,TEXT("Valley in range %d at %.0f"),K,Dist);
+  }
   const V Before=E.Pos;
   bool Charging=Rush(E,Loc,Dt,Height,Dist);
   // Give the player space after a charge. Move around the camera side
@@ -1156,10 +1224,12 @@ class FValley: public FDefaultGameModuleImpl {
   }
   if(!Charging&&E.Chill<=0){
    V Move=E.Alert?Delta:E.Home-E.Pos;
-   if(!E.Alert&&Move.Size2D()<4){E.HP=FMath::Min(E.Max,E.HP+12*Dt);}
-   else if(E.Windup<=0&&Move.Size2D()>(E.Alert?Range:4)){
-    E.Pos+=Move.GetSafeNormal2D()*FMath::Min(float(Move.Size2D()),Speed*Dt);
+   if(!E.Alert&&Move.Size2D()<4){E.Returning=false;E.HP=FMath::Min(E.Max,E.HP+12*Dt);}
+   else if(E.Windup<=0&&(!E.Alert||E.Chasing)){
+    const float Remaining=FMath::Max(0.f,float(Move.Size2D())-(E.Alert?StopRange:0.f));
+    E.Pos+=Move.GetSafeNormal2D()*FMath::Min(Remaining,Speed*Dt);
     E.Pos.Z=FloorAt(E.Pos).Z+Height;
+    Delta=Loc-E.Pos;Dist=Delta.Size2D();
    }
    if(E.Alert){
     E.Attack-=Dt;
@@ -1175,7 +1245,7 @@ class FValley: public FDefaultGameModuleImpl {
       }
       E.Attack=T.Cooldown+FMath::FRandRange(-.24f,.41f);
      }
-    }else if(Dist<=Range+12&&E.Attack<=0&&(!Ranged||NextVolley<=S->Time)){
+    }else if(Dist<=AttackRange&&E.Attack<=0&&(!Ranged||NextVolley<=S->Time)){
      E.Windup=T.CastTime;E.Aim=Loc;E.Warn=Ring(FloorAt(Loc),Fire,T.Radius*.02f,0);
      if(Ranged){
       NextVolley=S->Time+.56f;
@@ -1257,10 +1327,10 @@ class FValley: public FDefaultGameModuleImpl {
   P=PC->GetPawn();if(!P)return;
   FVector2D View;auto* Client=World->GetGameViewport();Client->GetViewportSize(View);
   if(View.X<100||View.Y<100)return;
-  if(World!=W){ReleaseChannel();JumpDown=false;W=World;Init(Client,View);}
+  if(World!=W){ReleaseChannel();JumpCharacter.Reset();W=World;Init(Client,View);}
   float Dt=FMath::Min(Delta,.125f);
   for(float& Press:S->Pulse)Press=FMath::Max(0.f,Press-Dt);
-  ReadControls();Feedback(Dt);Illuminate(Dt);if(S->Open)return;S->Time+=Dt;S->Hurt-=Dt;S->Marks.Reset();Peace+=Dt;
+  UpdateJump();Feedback(Dt);Illuminate(Dt);if(S->Open)return;S->Time+=Dt;S->Hurt-=Dt;S->Marks.Reset();Peace+=Dt;
   for(float& T:S->CD)T=FMath::Max(0.f,T-Dt);
   S->UpdateVitals(Dt);
   if(Dead>0){
@@ -1268,7 +1338,8 @@ class FValley: public FDefaultGameModuleImpl {
    if(Dead<=0){
     P->SetActorLocation(Spawn,false,nullptr,ETeleportType::TeleportPhysics);P->EnableInput(PC);
     S->HP=S->HealthTrail=100;S->Mana=MaxMana;S->RegenWait=S->NeedMana=0;
-    for(auto& E:Enemies){E.Attack=4;E.Alert=false;E.Pos=E.Home;E.Ram=0;E.Windup=0;Destroy(E.Warn);Destroy(E.Focus);}
+    S->Tide=InitialTide;S->NeedTide=S->TideFlash=0;
+    for(auto& E:Enemies){E.Attack=4;E.Returning=E.Chasing=E.Alert=false;E.Pos=E.Home;E.Ram=0;E.Windup=0;Destroy(E.Warn);Destroy(E.Focus);}
    }
   }else if(Peace>9)S->HP=FMath::Min(100.f,S->HP+Dt*3);
   V Loc=P->GetActorLocation();
@@ -1286,9 +1357,13 @@ class FValley: public FDefaultGameModuleImpl {
   Recover(Dt);IceTick(Dt);Channel(Loc,Dt);Projectiles(Dt);SelectTarget();LootTick(Loc,Dt);
  }
 public:
- virtual void StartupModule()override{Handle=FWorldDelegates::OnWorldPostActorTick.AddRaw(this,&FValley::Tick);}
+ virtual void StartupModule()override{
+  InputHandle=FWorldDelegates::OnWorldPreActorTick.AddRaw(this,&FValley::InputTick);
+  Handle=FWorldDelegates::OnWorldPostActorTick.AddRaw(this,&FValley::Tick);
+ }
  virtual void ShutdownModule()override{
   FWorldDelegates::OnWorldPostActorTick.Remove(Handle);
+  FWorldDelegates::OnWorldPreActorTick.Remove(InputHandle);
   if(S){S->Trigger=nullptr;S->Menu=nullptr;}
   ReleaseChannel();Controls.Reset();Panel.Reset();S.Reset();Assets.Reset();
  }

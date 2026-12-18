@@ -1,4 +1,4 @@
-// Draw the two gauges, quarter marks and faceted crest as one Slate mesh.
+// All three gauges, the tide marker and the faceted crest share one Slate mesh.
 // All coordinates are relative to the top left of the safe area.
 static void PaintVitals(const FGeometry& G,FSlateWindowElementList& List,int32 Layer,const FState& State){
  using Point=FVector2f;
@@ -32,28 +32,32 @@ static void PaintVitals(const FGeometry& G,FSlateWindowElementList& List,int32 L
  const bool Low=State.HP>0&&State.HP<=25;
  const float Pulse=.5f+.5f*FMath::Sin(State.Time*5);
  const C Frame=Low?C(1,.08f+.27f*Pulse,.05):Rim;
- strip(18,6,164,34,Shadow,Shadow,11);
- strip(18,4,164,33,Frame,Bronze,11);
- strip(18,5,162,30.8f,Ink,Ink,10);
+ strip(18,5,164,44,Shadow,Shadow,12);
+ strip(18,3,164,43,Frame,Bronze,12);
+ strip(18,4,162,41,Ink,Ink,11);
  auto gauge=[&](float Y,float Width,float H,float Fill,float Trail,C Bright,C Deep){
   const float X=35,End=Width*Fill;
   strip(X,Y,Width,H,Track,Track,4);
   if(Trail>Fill)strip(X,Y,Width*Trail,H,C(1,.51,.21),C(.69,.12,.04),4);
   strip(X,Y,End,H,Bright,Deep,4);
   strip(X,Y,End,1,C(1,1,1,.54),C(1,1,1,.13),.34f);
-  for(int n=1;n<4;n++){
-   const float At=X+(Width-2)*.25f*n;
-   strip(At,Y,1,3,Shadow,Shadow);
-   strip(At,Y+H-2,1,2,Shadow,Shadow);
-  }
  };
- const C HP=State.Hurt>0?C(1,.40,.16):Low?C(1,.07f+.22f*Pulse,.04):C(.057,.89,.49);
- gauge(7,141,14,State.HP/100,State.HealthTrail/100,HP,Low?C(.41,.013,.019):C(.004,.23,.145));
- gauge(23,136,10.6f,State.Mana/MaxMana,0,State.NeedMana>0?C(.53,.86,1):C(.044,.56,1),C(.012,.078,.52));
- strip(19,36,49,12,Ink,Shadow,5);
+ const C HP=State.Hurt>0?C(1,.55,.31):Low?C(1,.08f+.30f*Pulse,.04):C(.99,.105,.115);
+ gauge(6,141,13,State.HP/100,State.HealthTrail/100,HP,C(.48,.012,.045));
+ gauge(21,137,11,State.Mana/MaxMana,0,State.NeedMana>0?C(.53,.86,1):C(.044,.56,1),C(.012,.078,.52));
+ const float Ratio=float(State.Tide)/MaxTide;
+ const C Crest=State.TideFlash>0||State.Tide==MaxTide?Light:C(1,.68,.12);
+ gauge(34,133,9,Ratio,0,Crest,C(.59,.22,.023));
+ // The moving bead reads against both the dark track and the amber fill.
+ const float Tip=35+FMath::Max(0.f,133*Ratio-2);
+ if(State.Tide>0){
+  const float R=2.2f+State.TideFlash*3;
+  quad({Tip,38.5f-R},{Tip+R,38.5f},{Tip,38.5f+R},{Tip-R,38.5f},C::White,Light);
+ }
+ strip(18,46,49,12,Ink,Shadow,5);
  if(State.Armor>0){
-  strip(69,37,100,5,Ink,Ink,2);
-  strip(70,38,98*State.Armor/ShieldCapacity,3,Light,C(1,.44,.035),1);
+  strip(35,2,141,4,Ink,Ink,2);
+  strip(35,2,141*State.Armor/ShieldCapacity,3,C::White,C(.23,.95,.9),1);
  }
  // A jade star cut from alternating light and dark facets.
  auto gem=[&](float W,float H,C Top,C Bottom){
@@ -76,10 +80,13 @@ static void PaintVitals(const FGeometry& G,FSlateWindowElementList& List,int32 L
     Text,Font,ESlateDrawEffect::None,j?Color:Ink);
   }
  };
- caption(40,6.1f,9,TEXT("HP"),C::White);
- caption(88,6.1f,9,FString::Printf(TEXT("%d / 100"),FMath::CeilToInt(State.HP)),C::White);
- caption(40,21.4f,8.2f,TEXT("MP"),C::White);
- caption(88,21.4f,8.2f,FString::Printf(TEXT("%d / 100"),FMath::FloorToInt(State.Mana)),C::White);
- caption(27,35.6f,7.6f,FString::Printf(TEXT("%02d K.O."),State.Kills),Light);
- if(State.NeedMana>0)caption(70,42,8.4f,TEXT("LOW MP"),C(.52,.89,1));
+ caption(40,5.4f,8.5f,TEXT("HP"),C::White);
+ caption(90,5.4f,8.5f,FString::Printf(TEXT("%d / 100"),FMath::CeilToInt(State.HP)),C::White);
+ caption(40,20,8.2f,TEXT("MP"),C::White);
+ caption(90,20,8.2f,FString::Printf(TEXT("%d / 100"),FMath::FloorToInt(State.Mana)),C::White);
+ caption(40,32.4f,7.6f,TEXT("TIDE"),C::White);
+ caption(90,32.4f,7.6f,FString::Printf(TEXT("%d / 100"),State.Tide),C::White);
+ caption(27,45.6f,7.6f,FString::Printf(TEXT("%02d K.O."),State.Kills),Light);
+ if(State.NeedTide>0)caption(70,46,8.4f,TEXT("LOW TIDE"),Light);
+ else if(State.NeedMana>0)caption(70,46,8.4f,TEXT("LOW MP"),C(.52,.89,1));
 }

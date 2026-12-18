@@ -37,12 +37,12 @@ class SThumbControls final:public SLeafWidget {
  void EndPointer(int Id){
   if(Id==MoveId){Data->Move=XY::ZeroVector;MoveId=-1;}
   if(Id==LookId){LookId=-1;Panning=false;}
-  if(Id==JumpId){Data->Jumping=false;JumpId=-1;}
+  if(Id==JumpId)JumpId=-1;
  }
  void Step(XY Pos,double U){
-  XY Vec=(Pos-Base)/(39*U);
+  XY Vec=(Pos-Base)/(31*U);
   const double Dist=Vec.Size();
-  Data->Move=Dist<.13?XY::ZeroVector:Vec.GetSafeNormal()*FMath::Clamp((Dist-.13)/.87,0.,1.);
+  Data->Move=Dist<.08?XY::ZeroVector:Vec.GetSafeNormal()*FMath::Clamp((Dist-.08)/.92,0.,1.);
  }
 public:
  SLATE_BEGIN_ARGS(SThumbControls){} SLATE_END_ARGS()
@@ -54,7 +54,7 @@ public:
  virtual FVector2D ComputeDesiredSize(float)const override{return XY::ZeroVector;}
  virtual void OnMouseCaptureLost(const FCaptureLostEvent& E)override{EndPointer(E.PointerIndex);}
  void Clear(){
-  Data->Move=Data->Look=XY::ZeroVector;Data->JumpPressed=Data->Jumping=false;
+  Data->Move=Data->Look=XY::ZeroVector;Data->JumpPresses=0;
   MoveId=LookId=JumpId=-1;Panning=false;
  }
  virtual FReply OnTouchStarted(const FGeometry& G,const FPointerEvent& E)override{
@@ -66,7 +66,9 @@ public:
   if(K>=0){
    Data->Pulse[K]=.145f;
    if(K==5){
-    if(Data->Casting!=0&&Data->Stun<=0&&JumpId<0){JumpId=Id;Data->JumpPressed=Data->Jumping=true;}
+    if(Data->Casting!=0&&Data->Stun<=0&&JumpId<0&&Data->JumpCount+Data->JumpPresses<2){
+     JumpId=Id;++Data->JumpPresses;
+    }
    }else if(Data->Trigger)Data->Trigger(K);
   }else if(At.X<H.Size.X*.38&&At.Y>H.Size.Y*.39&&MoveId<0){
    MoveId=Id;
@@ -87,9 +89,8 @@ public:
   const FThumbLayout H(G,Density);
   if(Id==MoveId)Step(At,H.U);
   else if(Id==LookId){
-   if(!Panning&&(At-Start).Size()>4*H.U)Panning=true;
-   if(Panning)Data->Look+=(At-Last)/H.Size.Y;
-   Last=At;
+   if(!Panning&&(At-Start).Size()>2*H.U)Panning=true;
+   if(Panning){Data->Look+=(At-Last)/H.Size.Y;Last=At;}
   }
   return FReply::Handled();
  }
@@ -149,19 +150,21 @@ public:
    if(k==5){
     disc(0,P,D*.89,C(.008,.022,.035,.44));
     ring(1,P,D*.44,Pearl,1.2f);
-    line(2,P,{{-9,-1},{0,-10},{9,-1}},Pearl,2.3f);
-    line(2,P,{{0,-9},{0,8}},Pearl,2.3f);
-    line(2,P,{{-8,11},{8,11}},Pearl,1.6f);
+    const int Used=Hold?2:Data->JumpCount;
+    const C Off(.4,.54,.58,.38);
+    line(2,P,{{-9,-3},{0,-11},{9,-3}},Used<2?C(.68,1,.88):Off,2.6f);
+    line(2,P,{{-9,8},{0,0},{9,8}},Used<1?Pearl:Off,2.6f);
    }else{
     const float Cd=Data->CD[k];
     const bool Cool=Cd>0&&!Active;
     const bool Busy=Data->Stun>0||(Data->Casting>=0&&k<2&&!Active);
-    const bool Dry=!Active&&!Cool&&Data->Mana<ManaCost[k];
+    const bool LowTide=Data->Tide<TideCost[k];
+    const bool Dry=!Active&&!Cool&&(Data->Mana<ManaCost[k]||LowTide);
     disc(1,P,D*(Pulse>0?.91:1.),Cool?C(.145,.16,.24,.95):Dry?C(.07,.16,.39):Busy?C(.47,.54,.65,.87):C::White,&Data->Icons[k]);
     if(Cool){
      ring(3,P,D*.461,C(1,.81,.34,.94),2.1f,FMath::Clamp(1-Cd/Reload[k],.001f,1.f));
      label(P,D*.29,FString::FromInt(FMath::CeilToInt(Cd)));
-    }else if(Dry)label(P,D*.23,TEXT("MP"));
+    }else if(Dry)label(P,LowTide?D*.18:D*.23,LowTide?TEXT("TIDE"):TEXT("MP"));
     else if(Active)ring(3,P,D*.52,k?C(1,.63,.16):C(.77,.51,1),2.3f,1-Data->Left/Data->Length);
    }
    if(Pulse>0)ring(4,P,D*(.54+.085*(1-Pulse)),C(1,.92,.67,Pulse),2.5f);
